@@ -1,0 +1,69 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: luxdrive-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-dispatch_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dispatch_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-chauffeur_dispatch}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./database/migrations:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dispatch_user} -d ${POSTGRES_DB:-chauffeur_dispatch}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: luxdrive-redis
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: luxdrive-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      PORT: 4000
+      NODE_ENV: production
+      USE_EMBEDDED_PG: "false"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-dispatch_user}:${POSTGRES_PASSWORD:-dispatch_pass}@postgres:5432/${POSTGRES_DB:-chauffeur_dispatch}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-change-this-to-a-strong-256-bit-secret-in-production}
+      JWT_EXPIRES_IN: 12h
+      CORS_ORIGIN: http://localhost:3000
+      STALE_LOCATION_THRESHOLD_SECONDS: 30
+    ports:
+      - "4000:4000"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:4000/api/v1
+        NEXT_PUBLIC_WS_URL: http://localhost:4000
+    container_name: luxdrive-frontend
+    depends_on:
+      - backend
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata:
+

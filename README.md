@@ -1,0 +1,131 @@
+# LuxDrive — Real-Time Driver GPS Tracking System
+
+A full-stack **Real-Time Driver GPS Tracking System** built for a chauffeur dispatch management platform using **Next.js (TypeScript + Tailwind CSS + Leaflet)**, **NestJS (TypeScript + Socket.IO + Swagger)**, **PostgreSQL**, and **Redis** (with zero-dependency embedded PostgreSQL + in-memory cache fallback for instant local evaluation).
+
+---
+
+## Key Features
+
+### Driver Mobile Web App (`/driver`)
+- JWT-authenticated chauffeur sign-in & duty status toggle (`AVAILABLE` / `OFFLINE`).
+- Active booking assignment card with lifecycle actions (`Start Trip`, `Complete Booking`).
+- Live GPS acquisition via Browser Geolocation API (`navigator.geolocation.watchPosition`) plus a **Simulated Route GPS** mode for indoor/desktop testing.
+- Configurable update frequency (`2s`, `5s` default, `10s`, `15s`).
+- Graceful handling of **GPS permission denial**, **GPS unavailability**, and **network disconnection**.
+- **Offline buffering & automatic recovery**: queues coordinates locally in `localStorage` while offline and flushes them chronologically via `/api/v1/drivers/location/batch` upon reconnection.
+- Automatically stops active tracking when a booking is completed or tracking is paused.
+
+### Dispatch Dashboard (`/dispatch`)
+- **Interactive Live Map (Leaflet)**: dark-themed live map with status-colored directional driver markers, smooth coordinate interpolation animation, pickup/dropoff markers, and toggleable geofence zones.
+- **Real-Time Socket.IO Updates**: driver markers move automatically without page refreshes.
+- **Fleet Sidebar**: search by driver ID, name, passenger, or booking reference; filter by status (`ALL`, `ON_TRIP`, `EN_ROUTE`, `AVAILABLE`, `OFFLINE`).
+- **Driver Detail Panel**: coordinates, GPS accuracy, speed (km/h & m/s), compass heading, geofence membership, estimated ETA, last-known stale indicator, and one-click booking completion.
+- **Location History & Route Replay**: loads historical trails per booking or driver, draws route polyline + total distance, and provides an interactive replay scrubber.
+- **Built-in Fleet Simulator**: click **Simulate Fleet** in the navbar to stream live multi-driver London coordinates through the real REST + WebSocket pipeline.
+
+### Backend Architecture (`backend/`)
+- **NestJS + TypeScript**: modular architecture (`AuthModule`, `TrackingModule`, `DriversModule`, `BookingsModule`, `DispatchModule`, `RealtimeModule`, `HealthModule`).
+- **Security & Validation**: JWT authentication on both REST and Socket.IO handshakes, RBAC (`DRIVER` vs `DISPATCHER`), anti-spoofing check (`driverId` ownership), active booking verification, strict `class-validator` coordinate/timestamp checks, Helmet, rate limiting, and structured JSON logging + global error filter.
+- **Reliability**: idempotent deduplication (`(driver_id, recorded_at)`), out-of-order protection (`WHERE recorded_at < EXCLUDED.recorded_at`), hot cache (`Redis` / memory) + PostgreSQL dual persistence.
+- **OpenAPI / Swagger**: interactive API docs at `http://localhost:4000/api/docs`.
+
+---
+
+## Project Structure
+
+```text
+├── backend/                  # NestJS + Socket.IO API server
+│   ├── src/
+│   │   ├── auth/             # JWT auth, guards, role decorators
+│   │   ├── bookings/         # Booking lifecycle (create, start, complete)
+│   │   ├── cache/            # Redis latest-location & dedup cache (+ memory fallback)
+│   │   ├── common/           # Structured logger, exception filter, geo/ETA/geofence utils
+│   │   ├── database/         # PostgreSQL pg.Pool & PGlite embedded adapter + migrations
+│   │   ├── dispatch/         # Live fleet & geofence endpoints
+│   │   ├── drivers/          # Driver location, history, status endpoints
+│   │   ├── health/           # Health & metrics endpoint
+│   │   ├── realtime/         # Authenticated Socket.IO DispatchGateway
+│   │   └── tracking/         # GPS ingestion, batch recovery, dedup, out-of-order logic
+│   ├── scripts/load-test.ts  # Multi-driver concurrent load test
+│   └── test/                 # Jest E2E integration tests covering all 7 test scenarios
+├── frontend/                 # Next.js 15 + React + TypeScript + Tailwind + Leaflet
+│   └── src/
+│       ├── app/login/        # Authentication portal with 1-click demo accounts
+│       ├── app/dispatch/     # Live dispatch map & fleet monitoring dashboard
+│       └── app/driver/       # Mobile-first driver GPS transmitter & offline queue
+├── database/migrations/      # PostgreSQL SQL schema & geofence seed scripts
+├── docs/
+│   ├── API.md                # REST & Socket.IO API specification
+│   └── ARCHITECTURE.md       # Mermaid architecture, scaling to 1,000+ drivers, mobile GPS notes
+└── docker-compose.yml        # Full-stack Postgres 16 + Redis 7 + Backend + Frontend setup
+```
+
+---
+
+## Local Setup Instructions
+
+### Option A: Zero-Dependency Quick Start (Recommended for Local Review)
+No local PostgreSQL or Docker installation is required—the backend automatically initializes an embedded PostgreSQL engine (`@electric-sql/pglite`) and in-memory cache when `USE_EMBEDDED_PG=true` (default in `.env.example`).
+
+1. **Install & start the Backend** (Terminal 1):
+   ```bash
+   cd backend
+   cp .env.example .env
+   npm install
+   npm run start:dev
+   ```
+   Backend runs on `http://localhost:4000` (Swagger docs at `http://localhost:4000/api/docs`).
+
+2. **Install & start the Frontend** (Terminal 2):
+   ```bash
+   cd frontend
+   cp .env.example .env.local
+   npm install
+   npm run dev
+   ```
+   Frontend runs on `http://localhost:3000`.
+
+### Option B: Docker Compose (PostgreSQL 16 + Redis 7 + Backend + Frontend)
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+---
+
+## Demo Credentials
+
+All seeded demo accounts use password: **`Chauffeur@2026`**
+
+| Role | Email | Driver / Booking |
+|---|---|---|
+| **Dispatcher** | `dispatch@luxdrive.io` | Fleet Monitor (`/dispatch`) |
+| **Driver** | `driver1@luxdrive.io` | `DRIVER-001` · `BOOKING-001` |
+| **Driver** | `driver2@luxdrive.io` | `DRIVER-002` · `BOOKING-002` |
+| **Driver** | `driver3@luxdrive.io` | `DRIVER-003` · `BOOKING-003` |
+| **Driver** | `driver4@luxdrive.io` | `DRIVER-004` (Offline / No active trip) |
+
+---
+
+## Automated Tests & Load Testing
+
+```bash
+cd backend
+
+# Unit tests (Haversine, ETA, Geofencing)
+npm test
+
+# End-to-End Integration Tests (All 7 required assignment scenarios)
+npm run test:e2e
+
+# Multi-driver load test (ensure backend is running on port 4000)
+npm run load-test
+```
+
+---
+
+## Documentation
+- [API Reference](docs/API.md) (plus live Swagger UI at `/api/docs`)
+- [Architecture & 1,000+ Driver Scaling Plan](docs/ARCHITECTURE.md)
+- [Database Schema & Migrations](database/migrations/001_init_schema.sql)
+
