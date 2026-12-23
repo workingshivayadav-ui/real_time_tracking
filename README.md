@@ -7,21 +7,21 @@ A full-stack **Real-Time Driver GPS Tracking System** built for a chauffeur disp
 ## Key Features
 
 ### Driver Mobile Web App (`/driver`)
-- JWT-authenticated chauffeur sign-in & duty status toggle (`AVAILABLE` / `OFFLINE`).
-- Active booking assignment card with lifecycle actions (`Start Trip`, `Complete Booking`).
-- Live GPS acquisition via Browser Geolocation API (`navigator.geolocation.watchPosition`) plus a **Simulated Route GPS** mode for indoor/desktop testing.
+- JWT-authenticated chauffeur sign-in & duty status toggle (`Available` / `Offline`).
+- Active booking assignment card (automatically starts assigned trips on **Start tracking**, and stops tracking on **Complete booking**).
+- Live GPS acquisition via Browser Geolocation API (`navigator.geolocation.watchPosition`) plus a **Simulated route** mode for indoor/desktop testing.
 - Configurable update frequency (`2s`, `5s` default, `10s`, `15s`).
 - Graceful handling of **GPS permission denial**, **GPS unavailability**, and **network disconnection**.
-- **Offline buffering & automatic recovery**: queues coordinates locally in `localStorage` while offline and flushes them chronologically via `/api/v1/drivers/location/batch` upon reconnection.
-- Automatically stops active tracking when a booking is completed or tracking is paused.
+- **Offline buffering & automatic recovery**: queues coordinates locally per driver in `localStorage` while offline and flushes them chronologically via `/api/v1/drivers/location/batch` upon reconnection.
+- Automatically stops active tracking when a booking is completed (locally or remotely via Socket.IO) or tracking is paused.
 
 ### Dispatch Dashboard (`/dispatch`)
-- **Interactive Live Map (Leaflet)**: dark-themed live map with status-colored directional driver markers, smooth coordinate interpolation animation, pickup/dropoff markers, and toggleable geofence zones.
+- **Interactive Live Map (Leaflet)**: OpenStreetMap live map with a **Light / Dark** toggle, status-colored directional driver markers, smooth coordinate interpolation animation, pickup/dropoff markers, and toggleable geofence zones.
 - **Real-Time Socket.IO Updates**: driver markers move automatically without page refreshes.
 - **Fleet Sidebar**: search by driver ID, name, passenger, or booking reference; filter by status (`ALL`, `ON_TRIP`, `EN_ROUTE`, `AVAILABLE`, `OFFLINE`).
 - **Driver Detail Panel**: coordinates, GPS accuracy, speed (km/h & m/s), compass heading, geofence membership, estimated ETA, last-known stale indicator, and one-click booking completion.
 - **Location History & Route Replay**: loads historical trails per booking or driver, draws route polyline + total distance, and provides an interactive replay scrubber.
-- **Built-in Fleet Simulator**: click **Simulate Fleet** in the navbar to stream live multi-driver London coordinates through the real REST + WebSocket pipeline.
+- **Built-in Fleet Simulator**: click **Simulate fleet** in the top bar to stream live multi-driver London coordinates through the real REST + WebSocket pipeline.
 
 ### Backend Architecture (`backend/`)
 - **NestJS + TypeScript**: modular architecture (`AuthModule`, `TrackingModule`, `DriversModule`, `BookingsModule`, `DispatchModule`, `RealtimeModule`, `HealthModule`).
