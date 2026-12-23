@@ -1,12 +1,7 @@
--- ============================================================================
--- Migration 001: Real-Time Driver GPS Tracking System Schema (PostgreSQL 16+)
--- ============================================================================
+-- Initial schema for chauffeur dispatch and real-time GPS tracking (PostgreSQL 16+)
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
--- ----------------------------------------------------------------------------
--- 1. Users (Authentication & RBAC for Dispatchers and Drivers)
--- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS users (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     email           VARCHAR(255) NOT NULL UNIQUE,
@@ -18,11 +13,8 @@ CREATE TABLE IF NOT EXISTS users (
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- ----------------------------------------------------------------------------
--- 2. Drivers (Chauffeur fleet profiles)
--- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS drivers (
-    id              VARCHAR(64) PRIMARY KEY, -- e.g. 'DRIVER-001'
+    id              VARCHAR(64) PRIMARY KEY,
     user_id         UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
     full_name       VARCHAR(150) NOT NULL,
     phone           VARCHAR(40) NOT NULL,
@@ -38,11 +30,8 @@ CREATE TABLE IF NOT EXISTS drivers (
 
 CREATE INDEX IF NOT EXISTS idx_drivers_status ON drivers(status);
 
--- ----------------------------------------------------------------------------
--- 3. Bookings (Chauffeur dispatch assignments)
--- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS bookings (
-    id                  VARCHAR(64) PRIMARY KEY, -- e.g. 'BOOKING-001'
+    id                  VARCHAR(64) PRIMARY KEY,
     driver_id           VARCHAR(64) REFERENCES drivers(id) ON DELETE SET NULL,
     passenger_name      VARCHAR(150) NOT NULL,
     pickup_address      VARCHAR(255) NOT NULL,
@@ -62,9 +51,7 @@ CREATE TABLE IF NOT EXISTS bookings (
 
 CREATE INDEX IF NOT EXISTS idx_bookings_driver_status ON bookings(driver_id, status);
 
--- ----------------------------------------------------------------------------
--- 4. Driver Latest Locations (Hot 1-row-per-driver snapshot for fast reads)
--- ----------------------------------------------------------------------------
+-- Single hot row per driver so live fleet queries never scan location_history
 CREATE TABLE IF NOT EXISTS driver_latest_locations (
     driver_id       VARCHAR(64) PRIMARY KEY REFERENCES drivers(id) ON DELETE CASCADE,
     booking_id      VARCHAR(64) REFERENCES bookings(id) ON DELETE SET NULL,
@@ -79,10 +66,7 @@ CREATE TABLE IF NOT EXISTS driver_latest_locations (
 
 CREATE INDEX IF NOT EXISTS idx_driver_latest_recorded_at ON driver_latest_locations(recorded_at DESC);
 
--- ----------------------------------------------------------------------------
--- 5. Location History (Append-only telemetry trail by driver and booking)
---    Designed for time-range partitioning at scale (e.g. monthly partitions)
--- ----------------------------------------------------------------------------
+-- Append-only telemetry trail; structured for time-range partitioning at scale
 CREATE TABLE IF NOT EXISTS location_history (
     id              BIGSERIAL PRIMARY KEY,
     driver_id       VARCHAR(64) NOT NULL REFERENCES drivers(id) ON DELETE CASCADE,
@@ -105,9 +89,6 @@ CREATE INDEX IF NOT EXISTS idx_location_history_booking_time
     ON location_history(booking_id, recorded_at ASC)
     WHERE booking_id IS NOT NULL;
 
--- ----------------------------------------------------------------------------
--- 6. Geofences (Bonus: Chauffeur pickup/airport zones)
--- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS geofences (
     id              VARCHAR(64) PRIMARY KEY,
     name            VARCHAR(120) NOT NULL,
@@ -118,4 +99,3 @@ CREATE TABLE IF NOT EXISTS geofences (
     color           VARCHAR(16) NOT NULL DEFAULT '#3B82F6',
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-

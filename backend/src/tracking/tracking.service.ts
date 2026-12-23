@@ -51,7 +51,7 @@ export interface IngestResult {
 }
 
 const ACTIVE_BOOKING_STATUSES = new Set(['ASSIGNED', 'EN_ROUTE', 'IN_PROGRESS']);
-const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000; // 5 minutes
+const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
 
 @Injectable()
 export class TrackingService {
@@ -64,16 +64,105 @@ export class TrackingService {
   ) {}
 
   async ingestLocation(dto: SubmitLocationDto, actor: AuthenticatedUser): Promise<IngestResult> {
-    // 1. Authorization: Driver can only publish telemetry for their own driverId
-    if (actor.role === 'DRIVER' && actor.driverId !== dto.driverId) {
-      throw new ForbiddenException({
-        errorCode: 'DRIVER_ID_MISMATCH',
-        message: `Driver ${actor.driverId} is not authorized to submit location for ${dto.driverId}`,
-      });
+    const { recordedMs, recordedIso } = this.parseRecordedAt(dto.recordedAt);
+    const { driver, booking } = await this.validateOwnershipAndAssignment(dto, actor);
+    const receivedIso = new Date().toISOString();
+
+    const isFresh = await this.cache.markAndCheckDedup(dto.driverId, recordedIso);
+    if (!isFresh) {
+      return this.deduplicatedResponse(dto.driverId, dto.bookingId ?? null, recordedIso, receivedIso);
     }
 
-    // 2. Timestamp sanity check (reject impossibly future-dated payloads)
-    const recordedMs = Date.parse(dto.recordedAt);
+    const latestMs = await this.getLatestRecordedMs(dto.driverId);
+    const isOutOfOrder = latestMs !== null && recordedMs <= latestMs;
+
+    const { insertedHistory, latestUpdated } = await this.persistTelemetry(
+      dto,
+      recordedIso,
+      isOutOfOrder,
+    );
+
+    if (!insertedHistory) {
+      return this.deduplicatedResponse(dto.driverId, dto.bookingId ?? null, recordedIso, receivedIso);
+    }
+
+    const matchedZones = await this.evaluateGeofences(dto.latitude, dto.longitude);
+    const eta = booking
+      ? estimateEta(
+          { latitude: dto.latitude, longitude: dto.longitude },
+          { latitude: Number(booking.dropoff_lat), longitude: Number(booking.dropoff_lng) },
+          dto.speed,
+        )
+      : null;
+
+    if (latestUpdated) {
+      await this.cache.setLatestLocation({
+        driverId: dto.driverId,
+        bookingId: dto.bookingId ?? null,
+        latitude: dto.latitude,
+        longitude: dto.longitude,
+        accuracy: dto.accuracy ?? null,
+        heading: dto.heading ?? null,
+        speed: dto.speed ?? null,
+        recordedAt: recordedIso,
+        receivedAt: receivedIso,
+      });
+
+      this.gateway.broadcastLocationUpdate({
+        driverId: dto.driverId,
+        driverName: driver.full_name,
+        driverStatus: driver.status === 'OFFLINE' ? 'AVAILABLE' : driver.status,
+        isTracking: true,
+        bookingId: dto.bookingId ?? null,
+        latitude: dto.latitude,
+        longitude: dto.longitude,
+        accuracy: dto.accuracy ?? null,
+        heading: dto.heading ?? null,
+        speed: dto.speed ?? null,
+        recordedAt: recordedIso,
+        receivedAt: receivedIso,
+        geofences: matchedZones,
+        eta,
+      });
+    } else if (isOutOfOrder) {
+      this.logger.debug(
+        `Archived delayed point for ${dto.driverId} (${recordedIso}) without moving live marker`,
+      );
+    }
+
+    return {
+      accepted: true,
+      deduplicated: false,
+      isOutOfOrder,
+      latestUpdated,
+      driverId: dto.driverId,
+      bookingId: dto.bookingId ?? null,
+      recordedAt: recordedIso,
+      receivedAt: receivedIso,
+      geofences: matchedZones,
+    };
+  }
+
+  async ingestBatch(updates: SubmitLocationDto[], actor: AuthenticatedUser) {
+    // Replay buffered offline fixes chronologically so live state advances monotonically
+    const sorted = [...updates].sort(
+      (a, b) => Date.parse(a.recordedAt) - Date.parse(b.recordedAt),
+    );
+    const results: IngestResult[] = [];
+    for (const item of sorted) {
+      results.push(await this.ingestLocation(item, actor));
+    }
+    return {
+      processed: results.length,
+      latestUpdatedCount: results.filter((r) => r.latestUpdated).length,
+      deduplicatedCount: results.filter((r) => r.deduplicated).length,
+      outOfOrderCount: results.filter((r) => r.isOutOfOrder).length,
+      results,
+    };
+  }
+
+  private parseRecordedAt(recordedAt: string) {
+    const recordedMs = Date.parse(recordedAt);
     if (Number.isNaN(recordedMs)) {
       throw new BadRequestException({
         errorCode: 'INVALID_TIMESTAMP',
@@ -86,9 +175,17 @@ export class TrackingService {
         message: 'recordedAt cannot be more than 5 minutes in the future',
       });
     }
-    const recordedIso = new Date(recordedMs).toISOString();
+    return { recordedMs, recordedIso: new Date(recordedMs).toISOString() };
+  }
 
-    // 3. Validate driver exists
+  private async validateOwnershipAndAssignment(dto: SubmitLocationDto, actor: AuthenticatedUser) {
+    if (actor.role === 'DRIVER' && actor.driverId !== dto.driverId) {
+      throw new ForbiddenException({
+        errorCode: 'DRIVER_ID_MISMATCH',
+        message: `Driver ${actor.driverId} is not authorized to submit location for ${dto.driverId}`,
+      });
+    }
+
     const driverRes = await this.db.query<DriverRow>(
       `SELECT id, full_name, status, is_tracking FROM drivers WHERE id = $1 LIMIT 1`,
       [dto.driverId],
@@ -101,12 +198,10 @@ export class TrackingService {
       });
     }
 
-    // 4. Validate driver/booking association when bookingId is supplied
     let booking: BookingRow | null = null;
     if (dto.bookingId) {
       const bookingRes = await this.db.query<BookingRow>(
-        `SELECT id, driver_id, status, dropoff_lat, dropoff_lng
-         FROM bookings WHERE id = $1 LIMIT 1`,
+        `SELECT id, driver_id, status, dropoff_lat, dropoff_lng FROM bookings WHERE id = $1 LIMIT 1`,
         [dto.bookingId],
       );
       booking = bookingRes.rows[0] ?? null;
@@ -130,42 +225,25 @@ export class TrackingService {
       }
     }
 
-    const receivedIso = new Date().toISOString();
+    return { driver, booking };
+  }
 
-    // 5. Fast duplicate check in Redis / in-memory cache
-    const isFreshKey = await this.cache.markAndCheckDedup(dto.driverId, recordedIso);
-    if (!isFreshKey) {
-      return {
-        accepted: true,
-        deduplicated: true,
-        isOutOfOrder: false,
-        latestUpdated: false,
-        driverId: dto.driverId,
-        bookingId: dto.bookingId ?? null,
-        recordedAt: recordedIso,
-        receivedAt: receivedIso,
-        geofences: [],
-      };
-    }
+  private async getLatestRecordedMs(driverId: string): Promise<number | null> {
+    const cached = await this.cache.getLatestLocation(driverId);
+    if (cached) return Date.parse(cached.recordedAt);
 
-    // 6. Check current latest recordedAt to detect out-of-order updates
-    const cachedLatest = await this.cache.getLatestLocation(dto.driverId);
-    let currentLatestMs = cachedLatest ? Date.parse(cachedLatest.recordedAt) : null;
+    const latestDbRes = await this.db.query<{ recorded_at: string | Date }>(
+      `SELECT recorded_at FROM driver_latest_locations WHERE driver_id = $1 LIMIT 1`,
+      [driverId],
+    );
+    return latestDbRes.rows[0] ? new Date(latestDbRes.rows[0].recorded_at).getTime() : null;
+  }
 
-    if (currentLatestMs === null) {
-      const latestDbRes = await this.db.query<{ recorded_at: string | Date }>(
-        `SELECT recorded_at FROM driver_latest_locations WHERE driver_id = $1 LIMIT 1`,
-        [dto.driverId],
-      );
-      if (latestDbRes.rows[0]) {
-        currentLatestMs = new Date(latestDbRes.rows[0].recorded_at).getTime();
-      }
-    }
-
-    const isOutOfOrder = currentLatestMs !== null && recordedMs <= currentLatestMs;
-
-    // 7. Atomic DB write: insert into location_history (with ON CONFLICT dedup)
-    //    and conditionally upsert driver_latest_locations ONLY if newer!
+  private async persistTelemetry(
+    dto: SubmitLocationDto,
+    recordedIso: string,
+    isOutOfOrder: boolean,
+  ) {
     let insertedHistory = false;
     let latestUpdated = false;
 
@@ -191,6 +269,7 @@ export class TrackingService {
       insertedHistory = (histRes.rows?.length ?? 0) > 0;
 
       if (insertedHistory && !isOutOfOrder) {
+        // Conditional upsert guarantees concurrent out-of-order requests never overwrite newer coordinates
         const upsertRes = await tx.query<{ driver_id: string }>(
           `INSERT INTO driver_latest_locations (
              driver_id, booking_id, latitude, longitude, accuracy, heading, speed, recorded_at, received_at
@@ -231,21 +310,10 @@ export class TrackingService {
       }
     });
 
-    if (!insertedHistory) {
-      return {
-        accepted: true,
-        deduplicated: true,
-        isOutOfOrder: false,
-        latestUpdated: false,
-        driverId: dto.driverId,
-        bookingId: dto.bookingId ?? null,
-        recordedAt: recordedIso,
-        receivedAt: receivedIso,
-        geofences: [],
-      };
-    }
+    return { insertedHistory, latestUpdated };
+  }
 
-    // 8. Evaluate geofences & ETA
+  private async evaluateGeofences(latitude: number, longitude: number) {
     const geofenceRes = await this.db.query<GeofenceRow>(
       `SELECT id, name, zone_type, center_lat, center_lng, radius_meters, color FROM geofences`,
     );
@@ -258,84 +326,29 @@ export class TrackingService {
       radiusMeters: Number(z.radius_meters),
       color: z.color,
     }));
-    const matchedZones = matchGeofences(
-      { latitude: dto.latitude, longitude: dto.longitude },
-      zones,
-    ).map((z) => ({ id: z.id, name: z.name, zoneType: z.zoneType }));
-
-    const eta = booking
-      ? estimateEta(
-          { latitude: dto.latitude, longitude: dto.longitude },
-          { latitude: Number(booking.dropoff_lat), longitude: Number(booking.dropoff_lng) },
-          dto.speed,
-        )
-      : null;
-
-    // 9. Update hot cache and broadcast over Socket.IO ONLY when latest position advanced
-    if (latestUpdated) {
-      await this.cache.setLatestLocation({
-        driverId: dto.driverId,
-        bookingId: dto.bookingId ?? null,
-        latitude: dto.latitude,
-        longitude: dto.longitude,
-        accuracy: dto.accuracy ?? null,
-        heading: dto.heading ?? null,
-        speed: dto.speed ?? null,
-        recordedAt: recordedIso,
-        receivedAt: receivedIso,
-      });
-
-      this.gateway.broadcastLocationUpdate({
-        driverId: dto.driverId,
-        driverName: driver.full_name,
-        driverStatus: driver.status === 'OFFLINE' ? 'AVAILABLE' : driver.status,
-        isTracking: true,
-        bookingId: dto.bookingId ?? null,
-        latitude: dto.latitude,
-        longitude: dto.longitude,
-        accuracy: dto.accuracy ?? null,
-        heading: dto.heading ?? null,
-        speed: dto.speed ?? null,
-        recordedAt: recordedIso,
-        receivedAt: receivedIso,
-        geofences: matchedZones,
-        eta,
-      });
-    } else if (isOutOfOrder) {
-      this.logger.debug(
-        `Stored out-of-order point for ${dto.driverId} (${recordedIso} <= latest) without regressing live marker`,
-      );
-    }
-
-    return {
-      accepted: true,
-      deduplicated: false,
-      isOutOfOrder,
-      latestUpdated,
-      driverId: dto.driverId,
-      bookingId: dto.bookingId ?? null,
-      recordedAt: recordedIso,
-      receivedAt: receivedIso,
-      geofences: matchedZones,
-    };
+    return matchGeofences({ latitude, longitude }, zones).map((z) => ({
+      id: z.id,
+      name: z.name,
+      zoneType: z.zoneType,
+    }));
   }
 
-  async ingestBatch(updates: SubmitLocationDto[], actor: AuthenticatedUser) {
-    // Sort chronologically so buffered offline updates advance latest position smoothly
-    const sorted = [...updates].sort(
-      (a, b) => Date.parse(a.recordedAt) - Date.parse(b.recordedAt),
-    );
-    const results: IngestResult[] = [];
-    for (const item of sorted) {
-      results.push(await this.ingestLocation(item, actor));
-    }
+  private deduplicatedResponse(
+    driverId: string,
+    bookingId: string | null,
+    recordedAt: string,
+    receivedAt: string,
+  ): IngestResult {
     return {
-      processed: results.length,
-      latestUpdatedCount: results.filter((r) => r.latestUpdated).length,
-      deduplicatedCount: results.filter((r) => r.deduplicated).length,
-      outOfOrderCount: results.filter((r) => r.isOutOfOrder).length,
-      results,
+      accepted: true,
+      deduplicated: true,
+      isOutOfOrder: false,
+      latestUpdated: false,
+      driverId,
+      bookingId,
+      recordedAt,
+      receivedAt,
+      geofences: [],
     };
   }
 }
-
