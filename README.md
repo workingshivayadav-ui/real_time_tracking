@@ -52,7 +52,10 @@ A full-stack **Real-Time Driver GPS Tracking System** built for a chauffeur disp
 │   └── src/
 │       ├── app/login/        # Authentication portal with 1-click demo accounts
 │       ├── app/dispatch/     # Live dispatch map & fleet monitoring dashboard
-│       └── app/driver/       # Mobile-first driver GPS transmitter & offline queue
+│       ├── app/driver/       # Mobile-first driver GPS transmitter & offline queue
+│       ├── components/       # Modular dispatch/ and driver/ UI components
+│       ├── hooks/            # Domain hooks (useDispatchFleet, useDriverTracker)
+│       └── lib/              # API client, Socket.IO factory, geo helpers, offline queue
 ├── database/migrations/      # PostgreSQL SQL schema & geofence seed scripts
 ├── docs/
 │   ├── API.md                # REST & Socket.IO API specification

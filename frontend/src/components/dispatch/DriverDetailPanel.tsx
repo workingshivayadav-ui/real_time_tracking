@@ -1,6 +1,7 @@
 'use client';
 
 import { X } from 'lucide-react';
+import { formatCompass } from '@/lib/geo';
 import { HistoryPoint, LiveDriver } from '@/lib/types';
 
 interface DriverDetailPanelProps {
@@ -15,12 +16,6 @@ interface DriverDetailPanelProps {
   onClearRoute: () => void;
   onReplayChange: (index: number | null) => void;
   onCompleteBooking: (bookingId: string) => void;
-}
-
-function formatCompass(heading: number | null): string {
-  if (heading === null || heading === undefined) return '—';
-  const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-  return `${Math.round(heading)}° ${dirs[Math.round(heading / 45) % 8]}`;
 }
 
 export default function DriverDetailPanel({
@@ -245,3 +240,4 @@ export default function DriverDetailPanel({
     </aside>
   );
 }
+

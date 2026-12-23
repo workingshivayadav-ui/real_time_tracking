@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { DRIVER_STATUS_HEX } from '@/lib/geo';
 import { GeofenceInfo, HistoryPoint, LiveDriver } from '@/lib/types';
 
 interface LiveMapProps {
@@ -15,15 +16,8 @@ interface LiveMapProps {
   replayIndex: number | null;
 }
 
-const STATUS_DOT: Record<string, string> = {
-  ON_TRIP: '#2563eb',
-  EN_ROUTE: '#d97706',
-  AVAILABLE: '#059669',
-  OFFLINE: '#71717a',
-};
-
 function buildMarkerHtml(driver: LiveDriver, isSelected: boolean): string {
-  const color = STATUS_DOT[driver.status] || STATUS_DOT.OFFLINE;
+  const color = DRIVER_STATUS_HEX[driver.status] || DRIVER_STATUS_HEX.OFFLINE;
   const heading = driver.location?.heading ?? 0;
   const opacity = driver.isStale ? 'opacity: 0.65;' : '';
   const ring = isSelected
@@ -361,3 +355,4 @@ export default function LiveMap({
     </div>
   );
 }
+
