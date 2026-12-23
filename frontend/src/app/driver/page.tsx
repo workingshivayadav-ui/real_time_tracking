@@ -21,6 +21,7 @@ import {
   enqueueOfflineLocation,
   getOfflineQueue,
 } from '@/lib/offline-queue';
+import { createDispatchSocket } from '@/lib/socket';
 import { AuthUser, BookingSummary, SubmitLocationPayload } from '@/lib/types';
 
 type GpsState = 'idle' | 'watching' | 'denied' | 'unavailable';
@@ -54,8 +55,8 @@ export default function DriverAppPage() {
   const watchIdRef = useRef<number | null>(null);
   const simStepRef = useRef(0);
 
-  const refreshQueueCount = useCallback(() => {
-    setOfflineQueueCount(getOfflineQueue().length);
+  const refreshQueueCount = useCallback((driverId: string) => {
+    setOfflineQueueCount(getOfflineQueue(driverId).length);
   }, []);
 
   const loadBooking = useCallback(async () => {
@@ -74,6 +75,7 @@ export default function DriverAppPage() {
       router.replace('/login');
       return;
     }
+    const driverId = storedUser.driverId;
 
     let cancelled = false;
     void (async () => {
@@ -81,9 +83,21 @@ export default function DriverAppPage() {
       if (cancelled) return;
       setUser(storedUser);
       setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
-      refreshQueueCount();
+      refreshQueueCount(driverId);
       await loadBooking();
     })();
+
+    const socket = createDispatchSocket(token);
+    socket.on('booking:updated', (evt: { bookingId: string; status: string }) => {
+      if (evt.status === 'COMPLETED' || evt.status === 'CANCELLED') {
+        setTrackingActive(false);
+        setGpsState('idle');
+        setBooking((prev) => (prev && prev.id === evt.bookingId ? null : prev));
+        setLastSentStatus(`Booking ${evt.bookingId} ${evt.status.toLowerCase()} · tracking stopped`);
+      } else {
+        void loadBooking();
+      }
+    });
 
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
@@ -91,6 +105,7 @@ export default function DriverAppPage() {
     window.addEventListener('offline', handleOffline);
     return () => {
       cancelled = true;
+      socket.disconnect();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
@@ -99,18 +114,27 @@ export default function DriverAppPage() {
   const effectiveOnline = isOnline && !simulateOffline;
 
   const flushOfflineQueue = useCallback(async () => {
-    const queued = getOfflineQueue();
-    if (queued.length === 0 || !effectiveOnline) return;
+    const driverId = user?.driverId;
+    if (!driverId || !effectiveOnline) return;
+    const queued = getOfflineQueue(driverId);
+    if (queued.length === 0) return;
+
     try {
       const res = await submitDriverLocationBatch(queued);
-      clearOfflineQueue();
-      refreshQueueCount();
+      clearOfflineQueue(driverId);
+      refreshQueueCount(driverId);
       setLastSentStatus(`Recovered: flushed ${res.processed} buffered fixes`);
       setSentCount((c) => c + res.processed);
-    } catch {
-      // retry next recovery
+    } catch (err) {
+      const status = (err as { statusCode?: number }).statusCode;
+      if (status && status >= 400 && status < 500) {
+        // Drop invalid/closed-booking buffered entries instead of retrying permanently
+        clearOfflineQueue(driverId);
+        refreshQueueCount(driverId);
+        setLastSentStatus(`Cleared expired offline queue (${(err as Error).message})`);
+      }
     }
-  }, [effectiveOnline, refreshQueueCount]);
+  }, [user?.driverId, effectiveOnline, refreshQueueCount]);
 
   useEffect(() => {
     if (!effectiveOnline) return;
@@ -218,7 +242,7 @@ export default function DriverAppPage() {
       if (!payload) return;
 
       if (!effectiveOnline) {
-        const q = enqueueOfflineLocation(payload);
+        const q = enqueueOfflineLocation(user.driverId!, payload);
         setOfflineQueueCount(q.length);
         setLastSentStatus(`Offline · buffered #${q.length}`);
         return;
@@ -231,7 +255,7 @@ export default function DriverAppPage() {
       } catch (err) {
         const status = (err as { statusCode?: number }).statusCode;
         if (!status || status >= 500) {
-          const q = enqueueOfflineLocation(payload);
+          const q = enqueueOfflineLocation(user.driverId!, payload);
           setOfflineQueueCount(q.length);
           setLastSentStatus(`Connection lost · buffered #${q.length}`);
         } else {

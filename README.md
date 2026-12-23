@@ -141,6 +141,12 @@ npm run load-test
 
 ---
 
+## Third-Party Services & API Keys
+- **Zero paid API keys required**: The live map uses Leaflet with public **OpenStreetMap** raster tiles (`https://tile.openstreetmap.org/{z}/{x}/{y}.png`).
+- **Optional production services**: PostgreSQL 16 (`DATABASE_URL`) and Redis 7 (`REDIS_URL`), pre-configured in [docker-compose.yml](docker-compose.yml). Production routing/traffic ETA upgrades (Google Routes / Mapbox / OSRM) are documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+---
+
 ## Documentation
 - [API Reference](docs/API.md) (plus live Swagger UI at `/api/docs`)
 - [Architecture & 1,000+ Driver Scaling Plan](docs/ARCHITECTURE.md)
