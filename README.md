@@ -124,6 +124,23 @@ npm run load-test
 
 ---
 
+## Screenshots
+
+### Dispatch Dashboard (Live Fleet & Real-Time Socket.IO Tracking)
+![Dispatch Dashboard Live Map](docs/screenshots/02-dispatch-live-map.png)
+
+### Historical Route & Replay Scrubber
+![Dispatch Route History](docs/screenshots/03-dispatch-route-history.png)
+
+### Driver Mobile Web App (Geolocation & Offline Recovery)
+![Driver Mobile App](docs/screenshots/04-driver-app.png)
+
+### Login Portal & Swagger OpenAPI Documentation
+![Login Portal](docs/screenshots/01-login.png)
+![Swagger OpenAPI Docs](docs/screenshots/05-swagger-api-docs.png)
+
+---
+
 ## Documentation
 - [API Reference](docs/API.md) (plus live Swagger UI at `/api/docs`)
 - [Architecture & 1,000+ Driver Scaling Plan](docs/ARCHITECTURE.md)
