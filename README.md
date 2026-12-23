@@ -50,16 +50,22 @@ A full-stack **Real-Time Driver GPS Tracking System** built for a chauffeur disp
 │   └── test/                 # Jest E2E integration tests covering all 7 test scenarios
 ├── frontend/                 # Next.js 15 + React + TypeScript + Tailwind + Leaflet
 │   └── src/
-│       ├── app/login/        # Authentication portal with 1-click demo accounts
-│       ├── app/dispatch/     # Live dispatch map & fleet monitoring dashboard
-│       ├── app/driver/       # Mobile-first driver GPS transmitter & offline queue
-│       ├── components/       # Modular dispatch/ and driver/ UI components
-│       ├── hooks/            # Domain hooks (useDispatchFleet, useDriverTracker)
-│       └── lib/              # API client, Socket.IO factory, geo helpers, offline queue
-├── database/migrations/      # PostgreSQL SQL schema & geofence seed scripts
+│       ├── app/
+│       │   ├── login/        # Authentication portal with 1-click demo accounts
+│       │   ├── dispatch/     # Live dispatch page composition
+│       │   └── driver/       # Mobile driver page composition
+│       ├── components/
+│       │   ├── dispatch/     # DispatchHeader, DriverSidebar, DriverListItem,
+│       │   │                 # DriverDetailPanel, LiveMap
+│       │   └── driver/       # DriverHeader, DutyStatusCard, BookingCard,
+│       │                     # TrackingControlsCard, TelemetryCard
+│       ├── hooks/            # useDispatchFleet, useDriverTracker
+│       └── lib/              # api, socket, geo, offline-queue, types
+├── database/migrations/      # 001_init_schema.sql, 002_seed_geofences.sql
 ├── docs/
 │   ├── API.md                # REST & Socket.IO API specification
-│   └── ARCHITECTURE.md       # Mermaid architecture, scaling to 1,000+ drivers, mobile GPS notes
+│   ├── ARCHITECTURE.md       # Mermaid architecture, 1,000+ driver scaling, mobile GPS notes
+│   └── screenshots/          # Live Dispatch, Route History, Driver App, Login, Swagger
 └── docker-compose.yml        # Full-stack Postgres 16 + Redis 7 + Backend + Frontend setup
 ```
 
